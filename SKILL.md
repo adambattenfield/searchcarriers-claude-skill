@@ -5,6 +5,7 @@ description: >
   carrier data, safety records, inspections, insurance, risk factors, and
   vetting reports. Covers all 26 endpoints (V1: 18, V2: 8), authentication,
   rate limiting, error handling, pagination, and best practices.
+argument-hint: "[dot-number or carrier-name]"
 ---
 
 # SearchCarriers API
@@ -639,3 +640,10 @@ When evaluating a carrier, check these in order:
 - [ ] `GET /api/v1/company/{dot}/safety-summary` → acceptable rating
 - [ ] `GET /api/v2/company/{dot}/risk-factors` → `overallRiskScore` ≥ threshold
 - [ ] `GET /api/v2/company/{dot}/vetting-report` → `recommendation: APPROVED`
+
+---
+
+## Additional Resources
+
+- **Quick reference (all endpoints at a glance):** See [quick-reference.md](quick-reference.md)
+- **Code examples (Python, JavaScript, Go, Ruby, PHP):** See the [examples/](examples/) directory — each file is a complete, working client for that language with full error handling, rate limit management, and pagination
