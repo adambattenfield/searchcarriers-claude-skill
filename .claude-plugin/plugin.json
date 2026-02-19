@@ -1,0 +1,8 @@
+{
+  "name": "searchcarriers-api",
+  "version": "1.0.0",
+  "description": "Claude Code skill for SearchCarriers API (V1 + V2)",
+  "author": "Adam Battenfield",
+  "license": "MIT",
+  "keywords": ["api", "freight", "logistics", "DOT", "FMCSA", "carrier-vetting"]
+}

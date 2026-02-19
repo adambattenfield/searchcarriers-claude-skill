@@ -41,13 +41,27 @@ Claude loads this skill automatically when you ask about the SearchCarriers API,
 
 | File | Purpose |
 |------|---------|
-| `SKILL.md` | Complete API reference — authentication, all 26 endpoints, error handling, pagination, best practices |
+| `skills/searchcarriers-api/SKILL.md` | Condensed API guide with progressive disclosure (≤150 lines) |
+| `skills/searchcarriers-api/references/` | Detailed API reference documentation loaded on-demand |
 | `quick-reference.md` | At-a-glance cheatsheet of all endpoints |
 | `examples/python.py` | Full Python client with retry logic and pagination |
 | `examples/javascript.js` | JavaScript/Node.js client |
 | `examples/go.go` | Go client |
 | `examples/ruby.rb` | Ruby client |
 | `examples/php.php` | PHP client |
+
+## Structure
+
+This skill follows the [Claude Code progressive disclosure pattern](https://leehanchung.github.io/blogs/2025/10/26/claude-skills-deep-dive/):
+
+- **Main SKILL.md** (104 lines): Core instructions, best practices, quick vetting checklist
+- **references/** directory: On-demand documentation loaded only when needed
+  - `v1-endpoints.md` — Complete V1 API reference
+  - `v2-endpoints.md` — Complete V2 API reference
+  - `authentication-and-rate-limits.md` — Auth, rate limiting, error handling
+  - `common-patterns.md` — Pagination, array params, recommended flows
+
+This reduces token overhead by 79% (from ~4,800 to ~1,000 tokens) while preserving all content.
 
 ## Requirements
 
