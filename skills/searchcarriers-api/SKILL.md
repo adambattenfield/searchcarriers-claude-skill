@@ -1,13 +1,14 @@
 ---
 name: searchcarriers-api
 description: >
-  Integrate with the SearchCarriers API for U.S. DOT carrier data, safety records,
-  inspections, insurance, and vetting reports across 26 endpoints (V1 + V2).
-  Use when building freight/logistics tools, carrier vetting workflows, or DOT
-  compliance checks. Trigger with "search carriers", "DOT lookup", "carrier vetting",
+  Integrate with the SearchCarriers API (V1, V2, V3) for U.S. DOT carrier data: search and
+  screening, company profiles, safety and BASIC measures, inspections, insurance, authority
+  history, risk factors, vetting reports and qualification rulesets.
+  Use when building freight/logistics tools, carrier vetting or screening workflows,
+  or DOT compliance checks. Trigger with "search carriers", "DOT lookup", "carrier vetting",
   "FMCSA data", or "freight broker check".
 allowed-tools: Read, WebFetch, Bash(curl:*)
-version: 1.0.0
+version: 1.1.0
 author: Adam Battenfield
 license: MIT
 argument-hint: "[dot-number or carrier-name]"
@@ -17,88 +18,68 @@ argument-hint: "[dot-number or carrier-name]"
 
 ## Overview
 
-SearchCarriers provides programmatic access to U.S. Department of Transportation (DOT)
-motor carrier data sourced from the FMCSA database. Use it to search, profile, and vet
-trucking companies, freight brokers, and other regulated carriers.
+SearchCarriers provides programmatic access to U.S. DOT motor carrier data sourced from FMCSA.
+Use it to search, screen, profile, and vet trucking companies, freight brokers, and other
+regulated entities.
 
-**Key capabilities:**
-- Search carriers by name, DOT number, MC/MX/FF number, SCAC, VIN, or location
-- Retrieve company profiles: authorities, equipment, fleet size, operation types
-- Access inspection history and safety ratings
-- View active insurance policies and out-of-service orders
-- Generate comprehensive vetting reports with risk factor scoring
-- Monitor companies via watch lists with email alerting
-
-**API versions:** V1 (18 endpoints) + V2 (8 endpoints) = 26 total
+**Which version to use:**
+- **V3 (current):** search, company profiles with `fields` sections (safety, OOS %, BASIC measures, risk factors, insurance, authorities, ...), batch lookup of 100 DOTs per request, crashes, associated entities, and the qualification rules engine
+- **V2:** truck/trailer/driver counts, ELP and non-domiciled CDL history checks, vetting report, contact verification, truck-photo lookup, watches and webhooks
+- **V1 (legacy):** authority history (original grant dates), inspection search by violation code, inspection details, enforcement cases, export, and watch lists
 
 ## Prerequisites
 
-- SearchCarriers API token (Bearer auth)
-- Token stored in `SEARCHCARRIERS_API_TOKEN` env var
+- SearchCarriers API token (Bearer auth), stored in `SEARCHCARRIERS_API_TOKEN`
+- Some V3 sections and engines depend on the plan (Compliance / Signals)
 
 ## Instructions
 
-1. Read the endpoint reference for the user's task:
-   - V1 endpoints: `{baseDir}/references/v1-endpoints.md`
+1. Read the reference for the task:
+   - V3 endpoints, filter values, rule catalog: `{baseDir}/references/v3-endpoints.md`
    - V2 endpoints: `{baseDir}/references/v2-endpoints.md`
-   - Auth/rate limits: `{baseDir}/references/authentication-and-rate-limits.md`
-
-2. Prefer V2 endpoints when available (richer data)
-
-3. Use `GET /api/v2/company/{dot}/vetting-report` for full carrier profiles
-
-4. Include Bearer token auth and handle rate limiting (180 req/min)
-
-5. Paginate with `page` + `perPage` (max 100 per page)
+   - V1 endpoints, including the full census field list: `{baseDir}/references/v1-endpoints.md`
+   - Auth, rate limits, quota, errors: `{baseDir}/references/authentication-and-rate-limits.md`
+   - Screening, lookup and rules-engine recipes: `{baseDir}/references/common-patterns.md`
+2. For screening, filter with `GET /api/v3/search`, enrich with `POST /api/v3/companies/batch` (one request per 100 companies), then run per-company checks only on finalists.
+3. Filter values are case-sensitive (e.g. `Authorized for Hire`, `Common`, `Broker`).
+4. Send the Bearer token and respect 180 requests/min plus the plan's monthly quota.
+5. Paginate with `page` + `perPage` (max 100).
 
 ## Base URLs
 
-- V1: `https://searchcarriers.com/api/v1`
-- V2: `https://searchcarriers.com/api/v2`
-
-## Output
-
-- Return structured JSON responses with relevant carrier data
-- Include the API endpoint used and any pagination metadata
-- Flag risk factors or safety concerns when present
+- V1: `https://searchcarriers.com/api/v1` (public spec: https://searchcarriers.com/docs/api)
+- V2: `https://searchcarriers.com/api/v2` (spec: https://searchcarriers.com/developer/v2, login required)
+- V3: `https://searchcarriers.com/api/v3` (spec: https://searchcarriers.com/developer/v3, login required)
 
 ## Error Handling
 
 | Code | Meaning | Action |
 |------|---------|--------|
-| `401/403` | Auth failure | Check Bearer token format and permissions |
-| `422` | Validation error | Validate DOT/MC number format before sending |
-| `429` | Rate limit | Exponential backoff (1s, 2s, 4s, 8s), check `Retry-After` header |
+| `202` | Async job started (V3 associated entities) | Poll every 10–30s |
+| `401/403` | Auth failure, or plan doesn't include the feature | Check token and plan |
+| `404` | Unknown route or no data | Check the path against the references |
+| `422` | Validation error | Read `errors`; check filter spelling and case |
+| `429` | Rate limit | Back off (1s, 2s, 4s, 8s), honour `Retry-After` |
 | `5xx` | Server error | Retry with backoff, max 3 attempts |
-
-## Best Practices
-
-1. Use HTTPS only
-2. Cache aggressively (5-10 min TTL)
-3. Prefer V2 endpoints (richer data)
-4. Use vetting-report for full profiles (one call instead of six)
-5. Validate inputs client-side to avoid 422s
-6. Log rate limit headers (warn at `X-RateLimit-Remaining < 20`)
-7. Use environment variables for tokens
-8. Set request timeouts (~30s default)
 
 ## Quick Carrier Vetting Checklist
 
-When evaluating a carrier:
-1. Check authority status: `GET /api/v2/company/{dot}/common-authority-status` → `active: true`
-2. Verify insurance: `GET /api/v1/company/{dot}/insurances` → valid, not expired
-3. Check out-of-service: `GET /api/v1/company/{dot}/out-of-service-orders` → none active
-4. Review safety: `GET /api/v1/company/{dot}/safety-summary` → acceptable rating
-5. Assess risk: `GET /api/v2/company/{dot}/risk-factors` → score ≥ threshold
-6. Generate report: `GET /api/v2/company/{dot}/vetting-report` → `recommendation: APPROVED`
+1. Profile: `GET /api/v3/company/{dot}?fields=authorities,insurance,safety,oos_percents,basic_scores,risk_factors`
+2. Fleet: `GET /api/v2/company/truck-driver-trailer-count?dotNumber={dot}` → `trucks`, `trailers`, `drivers`
+3. Authority tenure: `GET /api/v1/authority/{docket}/history` → `served_date` on the `GRANTED` row
+4. Safety: `safety.driver_oos_rate` / `vehicle_oos_rate` vs national averages; `basic_scores.measures`
+5. English proficiency: `GET /api/v2/company/{dot}/risk-factor/has-elp-oos-history` → `false`
+6. Related entities: `POST /api/v3/company/{dot}/associated-entities` (async)
+7. Saved rules: `GET /api/v3/company/{dot}/qualifications?uuids=...` → `pass`
+
+## Not available
+
+BASIC **percentiles** for property carriers (`basic_scores.percentiles` is `null`; FMCSA doesn't publish them; the measures are available), financials, customer mix.
 
 ## Examples
 
-Language-specific examples: `{baseDir}/../../examples/` directory
-- Python, JavaScript, Go, Ruby, PHP — each is a complete working client
+Complete clients in Python, JavaScript, Go, Ruby and PHP: `{baseDir}/../../examples/` (they cover V1/V2; V3 isn't in the examples yet)
 
 ## Resources
 
-- [SearchCarriers API](https://searchcarriers.com)
 - Quick reference: `{baseDir}/../../quick-reference.md`
-- Detailed references: See `references/` directory

@@ -69,53 +69,68 @@ type PaginatedResponse struct {
 	} `json:"meta"`
 }
 
+// GET /v2/company/{dot}/physical-geo-location returns {"data": GeoLocation}.
+// Coordinates come back as strings.
 type GeoLocation struct {
-	Latitude  float64 `json:"latitude"`
-	Longitude float64 `json:"longitude"`
-	Address   string  `json:"address"`
-	City      string  `json:"city"`
-	State     string  `json:"state"`
-	Zip       string  `json:"zip"`
+	Latitude     string `json:"latitude"`
+	Longitude    string `json:"longitude"`
+	StreetNumber string `json:"street_number"`
+	StreetName   string `json:"street_name"`
+	City         string `json:"city"`
+	State        string `json:"state"`
+	Zipcode      string `json:"zipcode"`
+	FullAddress  string `json:"full_address"`
 }
 
-type FleetCount struct {
-	Trucks      int    `json:"trucks"`
-	Trailers    int    `json:"trailers"`
-	Drivers     int    `json:"drivers"`
-	PowerUnits  int    `json:"powerUnits"`
-	LastUpdated string `json:"lastUpdated"`
-}
-
+// GET /v2/company/{dot}/common-authority-status returns {"data": []AuthorityStatus}, one per docket.
 type AuthorityStatus struct {
-	Status        string `json:"status"`
-	AuthorityType string `json:"authorityType"`
-	StatusDate    string `json:"statusDate"`
-	Active        bool   `json:"active"`
+	DocketNumber      string `json:"docket_number"`
+	CommonStatus      string `json:"common_status"`
+	CommonStatusSince string `json:"common_status_since"`
 }
 
+// GET /v1/company/{dot}/safety-summary returns {"data": SafetySummary} (24-month window by default).
+type SafetySummary struct {
+	DotNumber          string  `json:"dot_number"`
+	TotalInspections   int     `json:"total_inspections"`
+	DriverInspections  int     `json:"driver_inspections"`
+	VehicleInspections int     `json:"vehicle_inspections"`
+	DriverOOSRate      float64 `json:"driver_oos_rate"`
+	VehicleOOSRate     float64 `json:"vehicle_oos_rate"`
+	TotalCrashes       int     `json:"total_crashes"`
+	CrashesFatal       int     `json:"crashes_with_fatalities"`
+	CrashesInjury      int     `json:"crashes_with_injuries"`
+	CrashesTowAway     int     `json:"crashes_with_tow_away"`
+}
+
+// GET /v2/company/{dot}/risk-factors returns a bare JSON array of these.
 type RiskFactor struct {
-	Factor      string `json:"factor"`
-	Severity    string `json:"severity"`
-	Description string `json:"description"`
-	Impact      string `json:"impact"`
+	Type          string `json:"type"`
+	Message       string `json:"message"`
+	EffectiveDate string `json:"effective_date"`
+	Source        string `json:"source"`
 }
 
-type RiskFactorsResponse struct {
-	OverallRiskScore float64      `json:"overallRiskScore"`
-	RiskFactors      []RiskFactor `json:"riskFactors"`
-	LastAssessed     string       `json:"lastAssessed"`
-}
-
+// GET /v2/company/{dot}/vetting-report returns {"data": VettingReport} with HTTP 201.
 type VettingReport struct {
-	DotNumber      int                    `json:"dotNumber"`
-	CompanyName    string                 `json:"companyName"`
-	VettingScore   float64                `json:"vettingScore"`
-	Recommendation string                 `json:"recommendation"`
-	GeneratedAt    string                 `json:"generatedAt"`
-	Insurance      map[string]interface{} `json:"insurance"`
-	Inspections    []interface{}          `json:"inspections"`
-	RiskFactors    map[string]interface{} `json:"riskFactors"`
-	SafetyRating   map[string]interface{} `json:"safetyRating"`
+	ReportID      int    `json:"report_id"`
+	DotNumber     string `json:"dot_number"`
+	OverallResult string `json:"overall_result"` // "pass" or "fail"
+	Evaluations   []struct {
+		ID     int    `json:"id"`
+		Rule   string `json:"rule"`
+		Result string `json:"result"`
+	} `json:"evaluations"`
+	CreatedAt string `json:"created_at"`
+}
+
+// GET /v2/company/truck-driver-trailer-count returns self-reported counts (not wrapped in "data").
+type FleetCount struct {
+	DotNumber int    `json:"dot_number"`
+	Name      string `json:"name"`
+	Trucks    int    `json:"trucks"`
+	Trailers  int    `json:"trailers"`
+	Drivers   int    `json:"drivers"`
 }
 
 // ---------------------------------------------------------------------------
@@ -177,20 +192,24 @@ func (c *Client) SearchByVIN(vin string) (map[string]interface{}, error) {
 
 // ---- V1: Inspections ------------------------------------------------------
 
-func (c *Client) Inspections(dotNumber int, inspectionDate string, page, perPage int) (*PaginatedResponse, error) {
+// Inspections searches inspections across all carriers. violationTypes use "part|section",
+// e.g. []string{"391.11|B2", "391.11|B2-Q"} for English-proficiency violations.
+// The response uses a flat paginator ("total", "next_page_url"), so it is returned as a map.
+func (c *Client) Inspections(dotNumber int, startDate, endDate string, violationTypes []string, page, perPage int) (map[string]interface{}, error) {
 	params := url.Values{"page": {itoa(page)}, "perPage": {itoa(perPage)}}
 	if dotNumber > 0 {
 		params.Set("dotNumber", itoa(dotNumber))
 	}
-	if inspectionDate != "" {
-		params.Set("inspectionDate", inspectionDate)
+	if startDate != "" {
+		params.Set("startDate", startDate)
 	}
-	body, err := c.get(BaseV1, "/inspections", params)
-	if err != nil {
-		return nil, err
+	if endDate != "" {
+		params.Set("endDate", endDate)
 	}
-	var result PaginatedResponse
-	return &result, json.Unmarshal(body, &result)
+	for _, v := range violationTypes {
+		params.Add("violationTypes[]", v)
+	}
+	return c.getMap(BaseV1, "/inspections", params)
 }
 
 func (c *Client) InspectionDetails(inspectionID string) (map[string]interface{}, error) {
@@ -235,16 +254,17 @@ func (c *Client) AuthorityHistory(docketNumber string) (map[string]interface{}, 
 	return c.getMap(BaseV1, "/authority/"+url.PathEscape(docketNumber)+"/history", nil)
 }
 
-func (c *Client) EquipmentDetails(equipmentID string) (map[string]interface{}, error) {
-	return c.getMap(BaseV1, "/equipment/details", url.Values{"equipmentId": {equipmentID}})
+func (c *Client) EquipmentDetails(vin string) (map[string]interface{}, error) {
+	return c.getMap(BaseV1, "/equipment/details", url.Values{"vin": {vin}})
 }
 
-func (c *Client) Export(format string, filters url.Values) (map[string]interface{}, error) {
-	if filters == nil {
-		filters = url.Values{}
+// Export returns the listed companies as raw json, csv or tsv bytes. It does not take search filters.
+func (c *Client) Export(dotNumbers []int, fileFormat string) ([]byte, error) {
+	params := url.Values{"file_format": {fileFormat}}
+	for _, d := range dotNumbers {
+		params.Add("dot_numbers[]", itoa(d))
 	}
-	filters.Set("format", format)
-	return c.getMap(BaseV1, "/export", filters)
+	return c.get(BaseV1, "/export", params)
 }
 
 func (c *Client) AllWatches(page, perPage int) (*PaginatedResponse, error) {
@@ -261,10 +281,11 @@ func (c *Client) CompanyWatch(dotNumber int) (map[string]interface{}, error) {
 	return c.getMap(BaseV1, fmt.Sprintf("/company/%d/watch", dotNumber), nil)
 }
 
-func (c *Client) AddWatch(dotNumber int, notes string, alertEmail bool) (map[string]interface{}, error) {
-	reqBody := map[string]interface{}{"alertEmail": alertEmail}
-	if notes != "" {
-		reqBody["notes"] = notes
+// AddWatch sets watch types for a company, e.g. []string{"all"} or []string{"details", "inspections"}.
+func (c *Client) AddWatch(dotNumber int, watchTypes []string, note string) (map[string]interface{}, error) {
+	reqBody := map[string]interface{}{"watch_types": watchTypes}
+	if note != "" {
+		reqBody["note"] = note
 	}
 	return c.postMap(BaseV1, fmt.Sprintf("/company/%d/watch", dotNumber), reqBody)
 }
@@ -284,16 +305,27 @@ func (c *Client) CompanyGeoLocation(dotNumber int) (*GeoLocation, error) {
 	if err != nil {
 		return nil, err
 	}
-	var result GeoLocation
-	return &result, json.Unmarshal(body, &result)
+	var result struct {
+		Data GeoLocation `json:"data"`
+	}
+	return &result.Data, json.Unmarshal(body, &result)
 }
 
 func (c *Client) CompanyLogo(dotNumber int) (map[string]interface{}, error) {
 	return c.getMap(BaseV2, fmt.Sprintf("/company/%d/logo", dotNumber), nil)
 }
 
-func (c *Client) CompanyFleetCount(dotNumber int) (*FleetCount, error) {
-	body, err := c.get(BaseV2, fmt.Sprintf("/company/%d/truck-trailer-driver-count", dotNumber), nil)
+// TruckDriverTrailerCount looks up self-reported counts by DOT number (or pass 0 and a docket number).
+// Note the path has no DOT number in it.
+func (c *Client) TruckDriverTrailerCount(dotNumber int, docketNumber string) (*FleetCount, error) {
+	params := url.Values{}
+	if dotNumber > 0 {
+		params.Set("dotNumber", itoa(dotNumber))
+	}
+	if docketNumber != "" {
+		params.Set("docketNumber", docketNumber)
+	}
+	body, err := c.get(BaseV2, "/company/truck-driver-trailer-count", params)
 	if err != nil {
 		return nil, err
 	}
@@ -301,50 +333,59 @@ func (c *Client) CompanyFleetCount(dotNumber int) (*FleetCount, error) {
 	return &result, json.Unmarshal(body, &result)
 }
 
-func (c *Client) CompanyAuthorityStatus(dotNumber int) (*AuthorityStatus, error) {
+// HasELPOOSHistory reports an ELP-related out-of-service violation in the trailing 24 months.
+func (c *Client) HasELPOOSHistory(dotNumber int) (bool, error) {
+	body, err := c.get(BaseV2, fmt.Sprintf("/company/%d/risk-factor/has-elp-oos-history", dotNumber), nil)
+	if err != nil {
+		return false, err
+	}
+	var result map[string]bool
+	return result["has-elp-oos-history"], json.Unmarshal(body, &result)
+}
+
+func (c *Client) CompanyAuthorityStatus(dotNumber int) ([]AuthorityStatus, error) {
 	body, err := c.get(BaseV2, fmt.Sprintf("/company/%d/common-authority-status", dotNumber), nil)
 	if err != nil {
 		return nil, err
 	}
-	var result AuthorityStatus
-	return &result, json.Unmarshal(body, &result)
+	var result struct {
+		Data []AuthorityStatus `json:"data"`
+	}
+	return result.Data, json.Unmarshal(body, &result)
+}
+
+func (c *Client) CompanySafetySummaryTyped(dotNumber int) (*SafetySummary, error) {
+	body, err := c.get(BaseV1, fmt.Sprintf("/company/%d/safety-summary", dotNumber), nil)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Data SafetySummary `json:"data"`
+	}
+	return &result.Data, json.Unmarshal(body, &result)
 }
 
 // ---- V2: Risk & Vetting --------------------------------------------------
 
-func (c *Client) RiskFactors(dotNumber int) (*RiskFactorsResponse, error) {
+func (c *Client) RiskFactors(dotNumber int) ([]RiskFactor, error) {
 	body, err := c.get(BaseV2, fmt.Sprintf("/company/%d/risk-factors", dotNumber), nil)
 	if err != nil {
 		return nil, err
 	}
-	var result RiskFactorsResponse
-	return &result, json.Unmarshal(body, &result)
+	var result []RiskFactor
+	return result, json.Unmarshal(body, &result)
 }
 
-type VettingOptions struct {
-	IncludeInsurance    bool
-	IncludeInspections  bool
-	IncludeRiskFactors  bool
-	IncludeSafetyRating bool
-}
-
-func DefaultVettingOptions() VettingOptions {
-	return VettingOptions{true, true, true, true}
-}
-
-func (c *Client) VettingReport(dotNumber int, opts VettingOptions) (*VettingReport, error) {
-	params := url.Values{
-		"includeInsurance":    {strconv.FormatBool(opts.IncludeInsurance)},
-		"includeInspections":  {strconv.FormatBool(opts.IncludeInspections)},
-		"includeRiskFactors":  {strconv.FormatBool(opts.IncludeRiskFactors)},
-		"includeSafetyRating": {strconv.FormatBool(opts.IncludeSafetyRating)},
-	}
-	body, err := c.get(BaseV2, fmt.Sprintf("/company/%d/vetting-report", dotNumber), params)
+// VettingReport runs your account's vetting rules. It stores a new report on every call (HTTP 201).
+func (c *Client) VettingReport(dotNumber int) (*VettingReport, error) {
+	body, err := c.get(BaseV2, fmt.Sprintf("/company/%d/vetting-report", dotNumber), nil)
 	if err != nil {
 		return nil, err
 	}
-	var result VettingReport
-	return &result, json.Unmarshal(body, &result)
+	var result struct {
+		Data VettingReport `json:"data"`
+	}
+	return &result.Data, json.Unmarshal(body, &result)
 }
 
 // PaginateAll iterates all pages for a search query.
@@ -492,41 +533,45 @@ func main() {
 
 	fmt.Println()
 
-	// 2. Vetting report
-	fmt.Printf("=== Vetting Report for DOT %d ===\n", dotNumber)
-	report, err := client.VettingReport(dotNumber, DefaultVettingOptions())
+	// 2. Fleet size
+	fmt.Printf("=== Fleet for DOT %d ===\n", dotNumber)
+	fleet, err := client.TruckDriverTrailerCount(dotNumber, "")
 	must(err)
-	fmt.Printf("  Score:          %.1f\n", report.VettingScore)
-	fmt.Printf("  Recommendation: %s\n", report.Recommendation)
+	fmt.Printf("  Trucks: %d  Trailers: %d  Drivers: %d\n", fleet.Trucks, fleet.Trailers, fleet.Drivers)
+	elp, err := client.HasELPOOSHistory(dotNumber)
+	must(err)
+	fmt.Printf("  ELP out-of-service history (24 mo): %v\n", elp)
 
 	fmt.Println()
 
 	// 3. Authority status
 	fmt.Println("=== Authority Status ===")
-	auth, err := client.CompanyAuthorityStatus(dotNumber)
+	auths, err := client.CompanyAuthorityStatus(dotNumber)
 	must(err)
-	fmt.Printf("  Active: %v\n", auth.Active)
-	fmt.Printf("  Status: %s\n", auth.Status)
+	for _, a := range auths {
+		fmt.Printf("  %s: %s since %s\n", a.DocketNumber, a.CommonStatus, a.CommonStatusSince)
+	}
 
 	fmt.Println()
 
-	// 4. Fleet count
-	fmt.Println("=== Fleet Count ===")
-	fleet, err := client.CompanyFleetCount(dotNumber)
+	// 4. Safety summary (24 months)
+	fmt.Println("=== Safety Summary ===")
+	s, err := client.CompanySafetySummaryTyped(dotNumber)
 	must(err)
-	fmt.Printf("  Trucks:   %d\n", fleet.Trucks)
-	fmt.Printf("  Trailers: %d\n", fleet.Trailers)
-	fmt.Printf("  Drivers:  %d\n", fleet.Drivers)
+	fmt.Printf("  Inspections: %d  Driver OOS: %.1f%%  Vehicle OOS: %.1f%%  Crashes: %d\n",
+		s.TotalInspections, s.DriverOOSRate, s.VehicleOOSRate, s.TotalCrashes)
 
 	fmt.Println()
 
-	// 5. Risk factors
+	// 5. Risk events
 	fmt.Println("=== Risk Factors ===")
 	risk, err := client.RiskFactors(dotNumber)
 	must(err)
-	fmt.Printf("  Overall score: %.1f\n", risk.OverallRiskScore)
-	for _, f := range risk.RiskFactors {
-		fmt.Printf("  - [%s] %s: %s\n", f.Severity, f.Factor, f.Description)
+	if len(risk) == 0 {
+		fmt.Println("  (none)")
+	}
+	for _, f := range risk {
+		fmt.Printf("  - [%s] %s\n", f.Type, f.Message)
 	}
 
 	fmt.Println()
@@ -535,8 +580,8 @@ func main() {
 	fmt.Println("=== Geo Location ===")
 	geo, err := client.CompanyGeoLocation(dotNumber)
 	must(err)
-	fmt.Printf("  Lat/Lng: %.6f, %.6f\n", geo.Latitude, geo.Longitude)
-	fmt.Printf("  Address: %s, %s, %s\n", geo.Address, geo.City, geo.State)
+	fmt.Printf("  Lat/Lng: %s, %s\n", geo.Latitude, geo.Longitude)
+	fmt.Printf("  Address: %s\n", geo.FullAddress)
 
 	fmt.Println()
 

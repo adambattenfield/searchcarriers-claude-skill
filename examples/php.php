@@ -72,11 +72,24 @@ class SearchCarriersClient
 
     // ---- V1: Inspections ---------------------------------------------------
 
-    public function inspections(?int $dotNumber = null, ?string $inspectionDate = null, int $page = 1, int $perPage = 10): array
-    {
+    /**
+     * Search inspections across all carriers. $violationTypes use "part|section",
+     * e.g. ['391.11|B2', '391.11|B2-Q'] for English-proficiency violations.
+     * Uses a flat paginator ('total', 'next_page_url').
+     */
+    public function inspections(
+        ?int $dotNumber = null,
+        ?string $startDate = null,
+        ?string $endDate = null,
+        array $violationTypes = [],
+        int $page = 1,
+        int $perPage = 25,
+    ): array {
         $params = compact('page', 'perPage');
         if ($dotNumber)      $params['dotNumber']      = $dotNumber;
-        if ($inspectionDate) $params['inspectionDate'] = $inspectionDate;
+        if ($startDate)      $params['startDate']      = $startDate;
+        if ($endDate)        $params['endDate']        = $endDate;
+        if ($violationTypes) $params['violationTypes'] = $violationTypes;
         return $this->get(self::BASE_V1, '/inspections', $params);
     }
 
@@ -124,14 +137,18 @@ class SearchCarriersClient
         return $this->get(self::BASE_V1, '/authority/' . urlencode($docketNumber) . '/history', []);
     }
 
-    public function equipmentDetails(string $equipmentId): array
+    public function equipmentDetails(string $vin): array
     {
-        return $this->get(self::BASE_V1, '/equipment/details', ['equipmentId' => $equipmentId]);
+        return $this->get(self::BASE_V1, '/equipment/details', ['vin' => $vin]);
     }
 
-    public function export(string $format = 'json', array $filters = []): array
+    /**
+     * Export the listed companies. Does not take search filters.
+     * For 'csv' or 'tsv', the file text is returned under the 'raw' key.
+     */
+    public function export(array $dotNumbers, string $fileFormat = 'json'): array
     {
-        return $this->get(self::BASE_V1, '/export', array_merge(['format' => $format], $filters));
+        return $this->get(self::BASE_V1, '/export', ['dot_numbers' => $dotNumbers, 'file_format' => $fileFormat]);
     }
 
     public function allWatches(int $page = 1, int $perPage = 10): array
@@ -144,10 +161,11 @@ class SearchCarriersClient
         return $this->get(self::BASE_V1, "/company/{$dotNumber}/watch", []);
     }
 
-    public function addWatch(int $dotNumber, ?string $notes = null, bool $alertEmail = true): array
+    /** $watchTypes e.g. ['all'] or ['details', 'inspections'] */
+    public function addWatch(int $dotNumber, array $watchTypes = ['all'], ?string $note = null): array
     {
-        $body = ['alertEmail' => $alertEmail];
-        if ($notes !== null) $body['notes'] = $notes;
+        $body = ['watch_types' => $watchTypes];
+        if ($note !== null) $body['note'] = $note;
         return $this->post(self::BASE_V1, "/company/{$dotNumber}/watch", $body);
     }
 
@@ -173,11 +191,6 @@ class SearchCarriersClient
         return $this->get(self::BASE_V2, "/company/{$dotNumber}/logo", []);
     }
 
-    public function companyFleetCount(int $dotNumber): array
-    {
-        return $this->get(self::BASE_V2, "/company/{$dotNumber}/truck-trailer-driver-count", []);
-    }
-
     public function companyAuthorityStatus(int $dotNumber): array
     {
         return $this->get(self::BASE_V2, "/company/{$dotNumber}/common-authority-status", []);
@@ -185,24 +198,34 @@ class SearchCarriersClient
 
     // ---- V2: Risk & Vetting ------------------------------------------------
 
+    /** Returns a plain list of risk events: ['type', 'message', 'effective_date', 'source'] */
     public function riskFactors(int $dotNumber): array
     {
         return $this->get(self::BASE_V2, "/company/{$dotNumber}/risk-factors", []);
     }
 
-    public function vettingReport(
-        int  $dotNumber,
-        bool $includeInsurance    = true,
-        bool $includeInspections  = true,
-        bool $includeRiskFactors  = true,
-        bool $includeSafetyRating = true,
-    ): array {
-        return $this->get(self::BASE_V2, "/company/{$dotNumber}/vetting-report", [
-            'includeInsurance'    => $includeInsurance    ? 'true' : 'false',
-            'includeInspections'  => $includeInspections  ? 'true' : 'false',
-            'includeRiskFactors'  => $includeRiskFactors  ? 'true' : 'false',
-            'includeSafetyRating' => $includeSafetyRating ? 'true' : 'false',
-        ]);
+    /** Runs your account's vetting rules. Stores a new report on every call (HTTP 201). */
+    public function vettingReport(int $dotNumber): array
+    {
+        return $this->get(self::BASE_V2, "/company/{$dotNumber}/vetting-report", []);
+    }
+
+    /**
+     * Self-reported truck, trailer and driver counts. The path has no DOT number;
+     * pass $dotNumber or $docketNumber. Returns ['dot_number', 'name', 'trucks', 'trailers', 'drivers'].
+     */
+    public function truckDriverTrailerCount(?int $dotNumber = null, ?string $docketNumber = null): array
+    {
+        $params = [];
+        if ($dotNumber)    $params['dotNumber']    = $dotNumber;
+        if ($docketNumber) $params['docketNumber'] = $docketNumber;
+        return $this->get(self::BASE_V2, '/company/truck-driver-trailer-count', $params);
+    }
+
+    /** ELP-related out-of-service violation in the trailing 24 months. */
+    public function hasElpOosHistory(int $dotNumber): bool
+    {
+        return (bool) $this->get(self::BASE_V2, "/company/{$dotNumber}/risk-factor/has-elp-oos-history", [])['has-elp-oos-history'];
     }
 
     // ---- Pagination generator ----------------------------------------------
@@ -289,7 +312,7 @@ class SearchCarriersClient
                 throw new RuntimeException("cURL error: {$curlError}");
             }
 
-            $parsed = json_decode($rawBody, true) ?? ['message' => $rawBody];
+            $parsed = json_decode($rawBody, true) ?? ['message' => $rawBody, 'raw' => $rawBody];
 
             // Warn on low rate limit
             $remaining = $responseHeaders['x-ratelimit-remaining'] ?? null;
@@ -347,47 +370,46 @@ foreach ($results['data'] as $c) {
 
 echo "\n";
 
-$dot = (int) ($results['data'][0]['dot_number'] ?? 0);
+$profile = $results['data'][0] ?? null;
+$dot = (int) ($profile['dot_number'] ?? 0);
 if ($dot) {
-    // 2. Vetting report
-    echo "=== Vetting Report for DOT {$dot} ===\n";
-    $report = $client->vettingReport($dot);
-    echo "  Score:          {$report['vettingScore']}\n";
-    echo "  Recommendation: {$report['recommendation']}\n";
+    // 2. Fleet size
+    echo "=== Fleet for DOT {$dot} ===\n";
+    $fleet = $client->truckDriverTrailerCount($dot);
+    echo "  Trucks: {$fleet['trucks']}  Trailers: {$fleet['trailers']}  Drivers: {$fleet['drivers']}\n";
+    echo "  ELP out-of-service history (24 mo): " . ($client->hasElpOosHistory($dot) ? 'true' : 'false') . "\n";
 
     echo "\n";
 
     // 3. Authority status
     echo "=== Authority Status ===\n";
-    $auth = $client->companyAuthorityStatus($dot);
-    echo "  Active: " . ($auth['active'] ? 'true' : 'false') . "\n";
-    echo "  Status: {$auth['status']}\n";
-
-    echo "\n";
-
-    // 4. Fleet count
-    echo "=== Fleet Count ===\n";
-    $fleet = $client->companyFleetCount($dot);
-    echo "  Trucks:   {$fleet['trucks']}\n";
-    echo "  Trailers: {$fleet['trailers']}\n";
-    echo "  Drivers:  {$fleet['drivers']}\n";
-
-    echo "\n";
-
-    // 5. Risk factors
-    echo "=== Risk Factors ===\n";
-    $risk = $client->riskFactors($dot);
-    echo "  Overall score: {$risk['overallRiskScore']}\n";
-    foreach (($risk['riskFactors'] ?? []) as $f) {
-        echo "  - [{$f['severity']}] {$f['factor']}: {$f['description']}\n";
+    foreach ($client->companyAuthorityStatus($dot)['data'] as $a) {
+        echo "  {$a['docket_number']}: {$a['common_status']} since {$a['common_status_since']}\n";
     }
 
     echo "\n";
 
-    // 6. Watch a carrier
-    echo "=== Watch a Carrier ===\n";
-    $watch = $client->addWatch($dot, notes: 'Monitoring for changes', alertEmail: true);
-    echo "  Watch response: " . json_encode($watch) . "\n";
+    // 4. Safety summary (24 months)
+    echo "=== Safety Summary ===\n";
+    $s = $client->companySafetySummary($dot)['data'];
+    echo "  Inspections: {$s['total_inspections']}  Driver OOS: {$s['driver_oos_rate']}%  Vehicle OOS: {$s['vehicle_oos_rate']}%  Crashes: {$s['total_crashes']}\n";
+
+    echo "\n";
+
+    // 5. Risk events
+    echo "=== Risk Factors ===\n";
+    $risk = $client->riskFactors($dot);
+    if (!$risk) echo "  (none)\n";
+    foreach ($risk as $f) {
+        echo "  - [{$f['type']}] {$f['message']}\n";
+    }
+
+    // 6. Watch a carrier. This changes your account, so it only runs when DEMO_ADD_WATCH=1
+    if (getenv('DEMO_ADD_WATCH') === '1') {
+        echo "\n=== Watch a Carrier ===\n";
+        $watch = $client->addWatch($dot, ['all'], 'Monitoring for changes');
+        echo "  Watch response: " . json_encode($watch) . "\n";
+    }
 }
 
 echo "\n";

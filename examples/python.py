@@ -55,13 +55,24 @@ class SearchCarriersClient:
 
     # ---- V1: Inspections ---------------------------------------------------
 
-    def inspections(self, dot_number: int | None = None, inspection_date: str | None = None,
-                    page: int = 1, per_page: int = 10) -> dict:
+    def inspections(self, dot_number: int | None = None, start_date: str | None = None,
+                    end_date: str | None = None, violation_types: list[str] | None = None,
+                    page: int = 1, per_page: int = 25) -> dict:
+        """Search inspections across all carriers.
+
+        violation_types use "part|section", e.g. ["391.11|B2", "391.11|B2-Q"] for
+        English-proficiency violations. Uses a flat paginator ("total", "next_page_url").
+        Array params need "[]" in the key, because requests repeats keys without brackets.
+        """
         params: dict = {"page": page, "perPage": per_page}
         if dot_number:
             params["dotNumber"] = dot_number
-        if inspection_date:
-            params["inspectionDate"] = inspection_date
+        if start_date:
+            params["startDate"] = start_date
+        if end_date:
+            params["endDate"] = end_date
+        if violation_types:
+            params["violationTypes[]"] = violation_types
         return self._get(BASE_V1, "/inspections", params=params)
 
     def inspection_details(self, inspection_id: str) -> dict:
@@ -93,11 +104,13 @@ class SearchCarriersClient:
     def authority_history(self, docket_number: str) -> dict:
         return self._get(BASE_V1, f"/authority/{docket_number}/history", params={})
 
-    def equipment_details(self, equipment_id: str) -> dict:
-        return self._get(BASE_V1, "/equipment/details", params={"equipmentId": equipment_id})
+    def equipment_details(self, vin: str) -> dict:
+        return self._get(BASE_V1, "/equipment/details", params={"vin": vin})
 
-    def export(self, format: str = "json", **filters) -> dict:
-        return self._get(BASE_V1, "/export", params={"format": format, **filters})
+    def export(self, dot_numbers: list[int | str], file_format: str = "json"):
+        """Export the listed companies (json, csv or tsv). Does not take search filters."""
+        return self._get(BASE_V1, "/export",
+                         params={"dot_numbers[]": dot_numbers, "file_format": file_format})
 
     def all_watches(self, page: int = 1, per_page: int = 10) -> dict:
         return self._get(BASE_V1, "/company/watch", params={"page": page, "perPage": per_page})
@@ -105,10 +118,12 @@ class SearchCarriersClient:
     def company_watch(self, dot_number: int) -> dict:
         return self._get(BASE_V1, f"/company/{dot_number}/watch", params={})
 
-    def add_watch(self, dot_number: int, notes: str | None = None, alert_email: bool = True) -> dict:
-        body: dict = {"alertEmail": alert_email}
-        if notes:
-            body["notes"] = notes
+    def add_watch(self, dot_number: int, watch_types: list[str] | None = None,
+                  note: str | None = None) -> dict:
+        """watch_types e.g. ["all"] or ["details", "inspections"]."""
+        body: dict = {"watch_types": watch_types or ["all"]}
+        if note is not None:
+            body["note"] = note
         return self._post(BASE_V1, f"/company/{dot_number}/watch", json=body)
 
     # ---- V2: Enhanced company details --------------------------------------
@@ -125,26 +140,34 @@ class SearchCarriersClient:
     def company_logo(self, dot_number: int) -> dict:
         return self._get(BASE_V2, f"/company/{dot_number}/logo", params={})
 
-    def company_fleet_count(self, dot_number: int) -> dict:
-        return self._get(BASE_V2, f"/company/{dot_number}/truck-trailer-driver-count", params={})
-
     def company_authority_status(self, dot_number: int) -> dict:
         return self._get(BASE_V2, f"/company/{dot_number}/common-authority-status", params={})
 
     # ---- V2: Risk & Vetting ------------------------------------------------
 
-    def risk_factors(self, dot_number: int) -> dict:
+    def risk_factors(self, dot_number: int) -> list:
+        """Returns a bare list of risk events: {type, message, effective_date, source}."""
         return self._get(BASE_V2, f"/company/{dot_number}/risk-factors", params={})
 
-    def vetting_report(self, dot_number: int, include_insurance: bool = True,
-                       include_inspections: bool = True, include_risk_factors: bool = True,
-                       include_safety_rating: bool = True) -> dict:
-        return self._get(BASE_V2, f"/company/{dot_number}/vetting-report", params={
-            "includeInsurance":    include_insurance,
-            "includeInspections":  include_inspections,
-            "includeRiskFactors":  include_risk_factors,
-            "includeSafetyRating": include_safety_rating,
-        })
+    def vetting_report(self, dot_number: int) -> dict:
+        """Runs your account's vetting rules. Stores a new report on every call (HTTP 201)."""
+        return self._get(BASE_V2, f"/company/{dot_number}/vetting-report", params={})
+
+    def truck_driver_trailer_count(self, dot_number: int | None = None,
+                                   docket_number: str | None = None) -> dict:
+        """Self-reported truck, trailer and driver counts. The path has no DOT number;
+        pass dot_number or docket_number. Returns {dot_number, name, trucks, trailers, drivers}."""
+        params: dict = {}
+        if dot_number:
+            params["dotNumber"] = dot_number
+        if docket_number:
+            params["docketNumber"] = docket_number
+        return self._get(BASE_V2, "/company/truck-driver-trailer-count", params=params)
+
+    def has_elp_oos_history(self, dot_number: int) -> bool:
+        """ELP-related out-of-service violation in the trailing 24 months."""
+        return self._get(BASE_V2, f"/company/{dot_number}/risk-factor/has-elp-oos-history",
+                         params={})["has-elp-oos-history"]
 
     # ---- Internal helpers --------------------------------------------------
 
@@ -178,7 +201,9 @@ class SearchCarriersClient:
                     body = {"message": response.text}
                 raise APIError(response.status_code, body)
 
-            return response.json()
+            if "json" in response.headers.get("Content-Type", ""):
+                return response.json()
+            return response.text
 
         raise APIError(429, {"message": "Max retries exceeded"})
 
@@ -209,47 +234,51 @@ def main():
 
     print()
 
-    # 2. Vetting report for the first result
-    dot = results["data"][0]["dot_number"] if results["data"] else None
-    if dot:
-        print(f"=== Vetting Report for DOT {dot} ===")
-        report = client.vetting_report(dot)
-        print(f"  Score:          {report.get('vettingScore')}")
-        print(f"  Recommendation: {report.get('recommendation')}")
+    profile = results["data"][0] if results["data"] else None
+    if profile:
+        dot = profile["dot_number"]
+
+        # 2. Fleet size
+        print(f"=== Fleet for DOT {dot} ===")
+        fleet = client.truck_driver_trailer_count(dot_number=dot)
+        print(f"  Trucks: {fleet['trucks']}  Trailers: {fleet['trailers']}  Drivers: {fleet['drivers']}")
+        print(f"  ELP out-of-service history (24 mo): {client.has_elp_oos_history(dot)}")
 
         print()
 
         # 3. Authority status
         print("=== Authority Status ===")
-        auth = client.company_authority_status(dot)
-        print(f"  Active: {auth.get('active')}")
-        print(f"  Status: {auth.get('status')}")
+        for a in client.company_authority_status(dot)["data"]:
+            print(f"  {a['docket_number']}: {a['common_status']} since {a['common_status_since']}")
 
         print()
 
-        # 4. Fleet count
-        print("=== Fleet Count ===")
-        fleet = client.company_fleet_count(dot)
-        print(f"  Trucks:   {fleet.get('trucks')}")
-        print(f"  Trailers: {fleet.get('trailers')}")
-        print(f"  Drivers:  {fleet.get('drivers')}")
+        # 4. Safety summary (24 months)
+        print("=== Safety Summary ===")
+        s = client.company_safety_summary(dot)["data"]
+        print(f"  Inspections: {s['total_inspections']}  Driver OOS: {s['driver_oos_rate']}%  "
+              f"Vehicle OOS: {s['vehicle_oos_rate']}%  Crashes: {s['total_crashes']}")
 
         print()
 
-        # 5. Risk factors
+        # 5. Risk events
         print("=== Risk Factors ===")
         risk = client.risk_factors(dot)
-        print(f"  Overall score: {risk.get('overallRiskScore')}")
-        for f in risk.get("riskFactors", []):
-            print(f"  - [{f['severity']}] {f['factor']}: {f['description']}")
+        if not risk:
+            print("  (none)")
+        for f in risk:
+            print(f"  - [{f['type']}] {f['message']}")
 
         print()
 
         # 6. Geographic location
         print("=== Geo Location ===")
-        geo = client.company_geo_location(dot)
-        print(f"  Lat/Lng: {geo.get('latitude')}, {geo.get('longitude')}")
-        print(f"  Address: {geo.get('address')}, {geo.get('city')}, {geo.get('state')}")
+        try:
+            geo = client.company_geo_location(dot)["data"]
+            print(f"  Lat/Lng: {geo.get('latitude')}, {geo.get('longitude')}")
+            print(f"  Address: {geo.get('full_address')}")
+        except APIError as e:
+            print(f"  (not available: {e})")
 
     # 7. Paginate with generator (limit to 3 pages for demo)
     print()

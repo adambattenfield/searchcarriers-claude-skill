@@ -55,10 +55,16 @@ class SearchCarriersClient
 
   # ---- V1: Inspections -----------------------------------------------------
 
-  def inspections(dot_number: nil, inspection_date: nil, page: 1, per_page: 10)
+  # Search inspections across all carriers. violation_types use "part|section",
+  # e.g. ["391.11|B2", "391.11|B2-Q"] for English-proficiency violations.
+  # Note: this endpoint uses a flat paginator ("total", "next_page_url").
+  def inspections(dot_number: nil, start_date: nil, end_date: nil, violation_types: nil,
+                  page: 1, per_page: 25)
     params = { page: page, perPage: per_page }
     params[:dotNumber]      = dot_number      if dot_number
-    params[:inspectionDate] = inspection_date if inspection_date
+    params[:startDate]      = start_date      if start_date
+    params[:endDate]        = end_date        if end_date
+    params[:violationTypes] = violation_types if violation_types
     get(BASE_V1, "/inspections", params)
   end
 
@@ -98,12 +104,13 @@ class SearchCarriersClient
     get(BASE_V1, "/authority/#{URI.encode_uri_component(docket_number)}/history", {})
   end
 
-  def equipment_details(equipment_id)
-    get(BASE_V1, "/equipment/details", equipmentId: equipment_id)
+  def equipment_details(vin)
+    get(BASE_V1, "/equipment/details", vin: vin)
   end
 
-  def export(format: "json", filters: {})
-    get(BASE_V1, "/export", { format: format }.merge(filters))
+  # Exports the listed companies only; it does not take search filters.
+  def export(dot_numbers, file_format: "json")
+    get(BASE_V1, "/export", dot_numbers: Array(dot_numbers), file_format: file_format)
   end
 
   def all_watches(page: 1, per_page: 10)
@@ -114,9 +121,10 @@ class SearchCarriersClient
     get(BASE_V1, "/company/#{dot_number}/watch", {})
   end
 
-  def add_watch(dot_number, notes: nil, alert_email: true)
-    body = { alertEmail: alert_email }
-    body[:notes] = notes if notes
+  # watch_types e.g. ["all"] or ["details", "inspections"]
+  def add_watch(dot_number, watch_types: ["all"], note: nil)
+    body = { watch_types: watch_types }
+    body[:note] = note if note
     post(BASE_V1, "/company/#{dot_number}/watch", body)
   end
 
@@ -138,10 +146,6 @@ class SearchCarriersClient
     get(BASE_V2, "/company/#{dot_number}/logo", {})
   end
 
-  def company_fleet_count(dot_number)
-    get(BASE_V2, "/company/#{dot_number}/truck-trailer-driver-count", {})
-  end
-
   def company_authority_status(dot_number)
     get(BASE_V2, "/company/#{dot_number}/common-authority-status", {})
   end
@@ -152,15 +156,23 @@ class SearchCarriersClient
     get(BASE_V2, "/company/#{dot_number}/risk-factors", {})
   end
 
-  def vetting_report(dot_number, include_insurance: true, include_inspections: true,
-                     include_risk_factors: true, include_safety_rating: true)
-    params = {
-      includeInsurance:     include_insurance,
-      includeInspections:   include_inspections,
-      includeRiskFactors:   include_risk_factors,
-      includeSafetyRating:  include_safety_rating
-    }
-    get(BASE_V2, "/company/#{dot_number}/vetting-report", params)
+  # Runs your account's vetting rules. Stores a new report on every call (HTTP 201).
+  def vetting_report(dot_number)
+    get(BASE_V2, "/company/#{dot_number}/vetting-report", {})
+  end
+
+  # Self-reported truck, trailer and driver counts. Note the path has no DOT
+  # number; pass dot_number: or docket_number:. Returns {dot_number, name, trucks, trailers, drivers}.
+  def truck_driver_trailer_count(dot_number: nil, docket_number: nil)
+    params = {}
+    params[:dotNumber]    = dot_number    if dot_number
+    params[:docketNumber] = docket_number if docket_number
+    get(BASE_V2, "/company/truck-driver-trailer-count", params)
+  end
+
+  # ELP-related out-of-service violation in the trailing 24 months.
+  def has_elp_oos_history?(dot_number)
+    get(BASE_V2, "/company/#{dot_number}/risk-factor/has-elp-oos-history", {})["has-elp-oos-history"]
   end
 
   private
@@ -259,40 +271,37 @@ end
 puts
 
 # 2. Look up a specific carrier by DOT number
-dot = results["data"].first&.dig("dot_number")
+profile = results["data"].first
+dot = profile&.dig("dot_number")
 if dot
-  puts "=== Vetting Report for DOT #{dot} ==="
-  report = client.vetting_report(dot)
-  puts "  Score:          #{report["vettingScore"]}"
-  puts "  Recommendation: #{report["recommendation"]}"
-  puts "  Generated at:   #{report["generatedAt"]}"
+  # 2. Fleet size
+  puts "=== Fleet for DOT #{dot} ==="
+  fleet = client.truck_driver_trailer_count(dot_number: dot)
+  puts "  Trucks: #{fleet["trucks"]}  Trailers: #{fleet["trailers"]}  Drivers: #{fleet["drivers"]}"
+  puts "  ELP out-of-service history (24 mo): #{client.has_elp_oos_history?(dot)}"
 
   puts
 
   # 3. Authority status
   puts "=== Authority Status ==="
-  auth = client.company_authority_status(dot)
-  puts "  Active: #{auth["active"]}"
-  puts "  Status: #{auth["status"]}"
+  client.company_authority_status(dot)["data"].each do |a|
+    puts "  #{a["docket_number"]}: #{a["common_status"]} since #{a["common_status_since"]}"
+  end
 
   puts
 
-  # 4. Fleet size
-  puts "=== Fleet Count ==="
-  fleet = client.company_fleet_count(dot)
-  puts "  Trucks:   #{fleet["trucks"]}"
-  puts "  Trailers: #{fleet["trailers"]}"
-  puts "  Drivers:  #{fleet["drivers"]}"
+  # 4. Safety summary (24 months)
+  puts "=== Safety Summary ==="
+  s = client.company_safety_summary(dot)["data"]
+  puts "  Inspections: #{s["total_inspections"]}  Driver OOS: #{s["driver_oos_rate"]}%  Vehicle OOS: #{s["vehicle_oos_rate"]}%  Crashes: #{s["total_crashes"]}"
 
   puts
 
-  # 5. Risk factors
+  # 5. Risk events
   puts "=== Risk Factors ==="
   risk = client.risk_factors(dot)
-  puts "  Overall risk score: #{risk["overallRiskScore"]}"
-  Array(risk["riskFactors"]).each do |f|
-    puts "  - [#{f["severity"]}] #{f["factor"]}: #{f["description"]}"
-  end
+  puts "  (none)" if risk.empty?
+  risk.each { |f| puts "  - [#{f["type"]}] #{f["message"]}" }
 end
 
 # 6. Paginate through all results

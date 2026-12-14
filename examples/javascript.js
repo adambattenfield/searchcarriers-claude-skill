@@ -60,10 +60,15 @@ class SearchCarriersClient {
 
   // ---- V1: Inspections ----------------------------------------------------
 
-  async inspections({ dotNumber, inspectionDate, page = 1, perPage = 10 } = {}) {
+  // Search inspections across all carriers. violationTypes use "part|section",
+  // e.g. ["391.11|B2", "391.11|B2-Q"] for English-proficiency violations.
+  // Uses a flat paginator ("total", "next_page_url").
+  async inspections({ dotNumber, startDate, endDate, violationTypes, page = 1, perPage = 25 } = {}) {
     const params = { page, perPage };
     if (dotNumber) params.dotNumber = dotNumber;
-    if (inspectionDate) params.inspectionDate = inspectionDate;
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
+    if (violationTypes) params.violationTypes = violationTypes;
     return this._get(BASE_V1, "/inspections", params);
   }
 
@@ -103,12 +108,13 @@ class SearchCarriersClient {
     return this._get(BASE_V1, `/authority/${encodeURIComponent(docketNumber)}/history`, {});
   }
 
-  async equipmentDetails(equipmentId) {
-    return this._get(BASE_V1, "/equipment/details", { equipmentId });
+  async equipmentDetails(vin) {
+    return this._get(BASE_V1, "/equipment/details", { vin });
   }
 
-  async export({ format = "json", ...filters } = {}) {
-    return this._get(BASE_V1, "/export", { format, ...filters });
+  // Exports the listed companies (json, csv or tsv). Does not take search filters.
+  async export(dotNumbers, { fileFormat = "json" } = {}) {
+    return this._get(BASE_V1, "/export", { dot_numbers: [].concat(dotNumbers), file_format: fileFormat });
   }
 
   async allWatches({ page = 1, perPage = 10 } = {}) {
@@ -119,9 +125,10 @@ class SearchCarriersClient {
     return this._get(BASE_V1, `/company/${dotNumber}/watch`, {});
   }
 
-  async addWatch(dotNumber, { notes, alertEmail = true } = {}) {
-    const body = { alertEmail };
-    if (notes != null) body.notes = notes;
+  // watchTypes e.g. ["all"] or ["details", "inspections"]
+  async addWatch(dotNumber, { watchTypes = ["all"], note } = {}) {
+    const body = { watch_types: watchTypes };
+    if (note != null) body.note = note;
     return this._post(BASE_V1, `/company/${dotNumber}/watch`, body);
   }
 
@@ -143,32 +150,35 @@ class SearchCarriersClient {
     return this._get(BASE_V2, `/company/${dotNumber}/logo`, {});
   }
 
-  async companyFleetCount(dotNumber) {
-    return this._get(BASE_V2, `/company/${dotNumber}/truck-trailer-driver-count`, {});
-  }
-
   async companyAuthorityStatus(dotNumber) {
     return this._get(BASE_V2, `/company/${dotNumber}/common-authority-status`, {});
   }
 
   // ---- V2: Risk & Vetting -------------------------------------------------
 
+  // Returns a bare array of risk events: { type, message, effective_date, source }
   async riskFactors(dotNumber) {
     return this._get(BASE_V2, `/company/${dotNumber}/risk-factors`, {});
   }
 
-  async vettingReport(dotNumber, {
-    includeInsurance    = true,
-    includeInspections  = true,
-    includeRiskFactors  = true,
-    includeSafetyRating = true,
-  } = {}) {
-    return this._get(BASE_V2, `/company/${dotNumber}/vetting-report`, {
-      includeInsurance,
-      includeInspections,
-      includeRiskFactors,
-      includeSafetyRating,
-    });
+  // Runs your account's vetting rules. Stores a new report on every call (HTTP 201).
+  async vettingReport(dotNumber) {
+    return this._get(BASE_V2, `/company/${dotNumber}/vetting-report`, {});
+  }
+
+  // Self-reported truck, trailer and driver counts. The path has no DOT number;
+  // pass dotNumber or docketNumber. Returns { dot_number, name, trucks, trailers, drivers }.
+  async truckDriverTrailerCount({ dotNumber, docketNumber } = {}) {
+    const params = {};
+    if (dotNumber) params.dotNumber = dotNumber;
+    if (docketNumber) params.docketNumber = docketNumber;
+    return this._get(BASE_V2, "/company/truck-driver-trailer-count", params);
+  }
+
+  // ELP-related out-of-service violation in the trailing 24 months.
+  async hasElpOosHistory(dotNumber) {
+    const r = await this._get(BASE_V2, `/company/${dotNumber}/risk-factor/has-elp-oos-history`, {});
+    return r["has-elp-oos-history"];
   }
 
   // ---- Pagination helper --------------------------------------------------
@@ -256,7 +266,8 @@ class SearchCarriersClient {
         throw new APIError(response.status, errBody);
       }
 
-      return response.json();
+      const type = response.headers.get("Content-Type") ?? "";
+      return type.includes("json") ? response.json() : response.text();
     }
 
     throw new APIError(429, { message: "Max retries exceeded" });
@@ -282,51 +293,49 @@ async function main() {
     console.log(`  ${c.legal_name} | DOT ${c.dot_number} | ${c.phy_state}`);
   }
 
-  const dot = results.data[0]?.dot_number;
-  if (!dot) return;
+  const profile = results.data[0];
+  if (!profile) return;
+  const dot = profile.dot_number;
 
   console.log();
 
-  // 2. Vetting report (single call for full profile)
-  console.log(`=== Vetting Report for DOT ${dot} ===`);
-  const report = await client.vettingReport(dot);
-  console.log(`  Score:          ${report.vettingScore}`);
-  console.log(`  Recommendation: ${report.recommendation}`);
-  console.log(`  Generated at:   ${report.generatedAt}`);
+  // 2. Fleet size
+  console.log(`=== Fleet for DOT ${dot} ===`);
+  const fleet = await client.truckDriverTrailerCount({ dotNumber: dot });
+  console.log(`  Trucks: ${fleet.trucks}  Trailers: ${fleet.trailers}  Drivers: ${fleet.drivers}`);
+  console.log(`  ELP out-of-service history (24 mo): ${await client.hasElpOosHistory(dot)}`);
 
   console.log();
 
   // 3. Authority status
   console.log("=== Authority Status ===");
-  const auth = await client.companyAuthorityStatus(dot);
-  console.log(`  Active: ${auth.active}`);
-  console.log(`  Status: ${auth.status}`);
-
-  console.log();
-
-  // 4. Fleet count
-  console.log("=== Fleet Count ===");
-  const fleet = await client.companyFleetCount(dot);
-  console.log(`  Trucks:   ${fleet.trucks}`);
-  console.log(`  Trailers: ${fleet.trailers}`);
-  console.log(`  Drivers:  ${fleet.drivers}`);
-
-  console.log();
-
-  // 5. Risk factors
-  console.log("=== Risk Factors ===");
-  const risk = await client.riskFactors(dot);
-  console.log(`  Overall score: ${risk.overallRiskScore}`);
-  for (const f of risk.riskFactors ?? []) {
-    console.log(`  - [${f.severity}] ${f.factor}: ${f.description}`);
+  for (const a of (await client.companyAuthorityStatus(dot)).data) {
+    console.log(`  ${a.docket_number}: ${a.common_status} since ${a.common_status_since}`);
   }
 
   console.log();
 
-  // 6. Watch a carrier
-  console.log("=== Watch a Carrier ===");
-  const watch = await client.addWatch(dot, { notes: "Monitoring for changes", alertEmail: true });
-  console.log("  Watch added:", JSON.stringify(watch, null, 2));
+  // 4. Safety summary (24 months)
+  console.log("=== Safety Summary ===");
+  const s = (await client.companySafetySummary(dot)).data;
+  console.log(`  Inspections: ${s.total_inspections}  Driver OOS: ${s.driver_oos_rate}%  Vehicle OOS: ${s.vehicle_oos_rate}%  Crashes: ${s.total_crashes}`);
+
+  console.log();
+
+  // 5. Risk events
+  console.log("=== Risk Factors ===");
+  const risk = await client.riskFactors(dot);
+  if (risk.length === 0) console.log("  (none)");
+  for (const f of risk) console.log(`  - [${f.type}] ${f.message}`);
+
+  console.log();
+
+  // 6. Watch a carrier. This changes your account, so it only runs when DEMO_ADD_WATCH=1
+  if (process.env.DEMO_ADD_WATCH === "1") {
+    console.log("=== Watch a Carrier ===");
+    const watch = await client.addWatch(dot, { watchTypes: ["all"], note: "Monitoring for changes" });
+    console.log("  Watch added:", JSON.stringify(watch, null, 2));
+  }
 
   console.log();
 
