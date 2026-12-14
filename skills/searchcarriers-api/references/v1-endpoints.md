@@ -20,7 +20,7 @@ Free-text search plus structured filters. Filters combine with AND; values insid
 | `dotNumber` | integer | |
 | `docketNumber` | integer | MC/MX/FF number |
 | `companyTypes[]` | array | `Broker`, `Carrier`, `Freight Forwarder`, `Shipper`, `Registrant`, `Intermodal Equipment Provider`, `Cargo Tank` |
-| `addressState` | string | Two-letter code, e.g. `TN` |
+| `addressState` | string | Two-letter US state code, e.g. `TN` |
 | `addressCity` | string | |
 | `radiusZipcode`, `radiusMiles` | string, integer | Radius around a ZIP |
 | `minPowerUnits`, `maxPowerUnits` | integer | |
@@ -91,8 +91,8 @@ All companies related to a VIN. **Response:** `{ "data": [ { "company": Company,
 | `carrierState` | State of the carrier's physical address |
 | `startDate`, `endDate` | `YYYY-MM-DD` |
 | `violationTypes[]` | `part_no\|part_no_section`, e.g. `393.9\|H`, `391.11\|B2` |
-| `hasViolations`, `hasOos`, `hasDriverViolations`, `hasEquipmentViolations` | boolean |
-| `inspectionLevel` | `1`–`6` |
+| `hasViolations`, `hasOos`, `hasDriverViolations`, `hasEquipmentViolations` | `true`/`false` (or `1`/`0`) |
+| `inspectionLevel` | `1`–`6`, or `99` |
 | `licenseState`, `licenseNumber`, `vin`, `reportNumber`, `inspectionId` | |
 | `authorityTypes[]` | `MC`, `MX`, `FF` |
 | `insuranceCompanyName` | Partial match |
@@ -131,7 +131,7 @@ All take `{dotNumber}` (integer) in the path.
 
 | Parameter | Notes |
 |-----------|-------|
-| `sinceMonths` | Look-back window, default `24` |
+| `sinceMonths` | Look-back window in months, default `24`, max `60` |
 
 **Response:**
 
@@ -250,10 +250,10 @@ To export a filtered set, page through `/search` to collect DOT numbers, then ca
 Sets the watch types for a company, for the token's user.
 
 ```json
-{ "watch_types": ["all", "details", "inspections"], "note": "Optional note included in watch emails" }
+{ "watch_types": ["all", "details", "inspections"], "watch_thresholds": [], "note": "Optional note included in watch emails" }
 ```
 
-Omit `note` to keep the current note; send an empty value to clear it.
+All three fields are optional and nullable. Omit `note` to keep the current note; send an empty value to clear it. `watch_thresholds` is an array, but the spec doesn't define its elements. Existing watches show a `threshold_percentage`, so it likely sets alert thresholds; check the website before relying on it.
 
 ### `GET /company/{dotNumber}/watch`
 

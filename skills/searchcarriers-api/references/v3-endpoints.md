@@ -19,12 +19,12 @@ Same filters as V1 `/search` (see `v1-endpoints.md`), plus `dotStatus` and city-
 | `includeAuthorities[]` / `excludeAuthorities[]` | `Broker`, `Common`, `Contract` |
 | `includeOperationTypes[]` / `excludeOperationTypes[]` | `Authorized for Hire`, `Exempt for Hire`, `Private Property`, `Private Passenger Business`, `Private Passenger Nonbusiness`, `Migrant`, `U.S. Mail`, `Federal Government`, `State Government`, `Local Government`, `Indian Tribe` |
 | `includeCargoCarried[]` | `genfreight`, `household`, `metalsheet`, `motoveh`, `drivetow`, `logpole`, `bldgmat`, `mobilehome`, `machlrg`, `produce`, `liqgas`, `intermodal`, `passengers`, `oilfield`, `livestock`, `grainfeed`, `coalcoke`, `meat`, `garbage`, `usmail`, `chem`, `drybulk`, `coldfood`, `beverages`, `paperprod`, `utility`, `farmsupp`, `construct`, `waterwell`, `cargoothr` |
-| `includeEquipmentTypes[]` | Slugs from `GET /equipment-types`, e.g. `class_8`, `truck_tractor`, `reefer`, `dry_van`, `flatbed`, `step_deck`, `tanker`, `hopper` |
+| `includeEquipmentTypes[]` | Truck class `class_1`–`class_8`; truck type `truck_tractor`, `sleeper_cab`, `day_cab`, `dump_truck`, `straight_truck`, `box_truck`, `pickup`, `bus`; trailer type `reefer`, `dry_van`, `flatbed`, `step_deck`, `lowboy`, `tanker`, `hopper`, `dump_trailer`, `car_hauler`, `livestock`, `intermodal_chassis`, `utility_trailer`, `equipment_trailer`, `logging_trailer`, `dolly`. New types may be added, so fetch `GET /equipment-types` at runtime |
 | `safetyScorePresent`, `cargoInsurancePresent` | `true`, `false` |
 | `minAuthorityAge` / `maxAuthorityAge` | Age of the **oldest** authority in months (20 years = `240`) |
 | `laneOriginCity` / `laneDestinationCity` | Need the matching `...State`; add `...RadiusMiles` (1–500) for metro coverage |
 
-The other filters are as in V1: `superSearchTerm`, `dotNumber`, `docketNumber`, `radiusZipcode`/`radiusMiles`, `addressState`, `addressCity`, `min`/`maxPowerUnits`, `min`/`maxTrailers`, `min`/`maxBipdCoverage`, `dotRegisteredSince`/`Before`, `latestAuthorityGrantedSince`/`Before`, `lane*` (state, county GEOID, lat/lng/radius), `page`, `perPage` (max 100).
+The other filters are as in V1: `superSearchTerm`, `dotNumber`, `docketNumber`, `radiusZipcode`/`radiusMiles` (max 500), `addressState`, `addressCity`, `min`/`maxPowerUnits`, `min`/`maxTrailers`, `min`/`maxBipdCoverage`, `dotRegisteredSince`/`Before`, `latestAuthorityGrantedSince`/`Before`, `lane*` (state, county GEOID, lat/lng/radius), `page`, `perPage` (max 100).
 
 **Response:** `{ data, links, meta }`. Rows are slimmer than V1:
 
@@ -106,7 +106,7 @@ Crashes in the trailing 24 months, newest first. Filters: `has_injuries`, `has_f
 
 ### `GET /company/{dotNumber}/equipment`
 
-Same filters as V1 equipment (`equipmentType`, `vin`, `licensePlate`, `licenseState`, `make`, `model`, `unitNumber`, `page`, `perPage`). Rows have `vin`, `type`, `make`, `model`, `year`, `license_state`, `license_number`, `last_seen_date`, `classifications`. They are ordered by most recently inspected.
+Same filters as V1 equipment (`equipmentType`, `vin`, `licensePlate`, `licenseState`, `make`, `model`, `unitNumber`, `page`, `perPage`; max 50, default 50). Rows have `vin`, `type`, `make`, `model`, `year`, `license_state`, `license_number`, `last_seen_date`, `classifications`. They are ordered by most recently inspected.
 
 ### `POST /company/{dotNumber}/associated-entities`
 
@@ -122,7 +122,7 @@ Companies linked to this one through shared officers, emails, email domains, pho
 
 | Endpoint | Returns |
 |----------|---------|
-| `GET /equipment-types` (`group` optional) | `[{ slug, name, group }]`, the valid `includeEquipmentTypes[]` slugs |
+| `GET /equipment-types` (`group` optional: `truck_class`, `truck_type`, `trailer_type`) | `[{ slug, name, group }]`, the valid `includeEquipmentTypes[]` slugs |
 | `GET /risk-factor-types` | `[{ type, label, description, source }]`, every risk-factor `type` |
 | `GET /qualification-rules` | `[{ key, label, risk_label, pass_label, description, category, outcomes, settings_schema, is_async }]`, the 39 rule types you can put in a ruleset |
 

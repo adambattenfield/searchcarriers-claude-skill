@@ -2,7 +2,7 @@
 
 ## Pagination
 
-Most list endpoints return `{ data, links, meta }`. Follow `links.next` until it is `null`, or loop to `meta.last_page`. `perPage` max is 100 (50 for V3 crashes).
+Most list endpoints return `{ data, links, meta }`. Follow `links.next` until it is `null`, or loop to `meta.last_page`. `perPage` max is 100 (50 for V3 crashes and V3 equipment).
 
 ```python
 page = 1

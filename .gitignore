@@ -1,0 +1,5 @@
+
+# Vendor OpenAPI specs (V2/V3 are behind the SearchCarriers login; keep them local)
+openapi-*.json
+*:Zone.Identifier
+__pycache__/

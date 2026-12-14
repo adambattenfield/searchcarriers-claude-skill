@@ -18,7 +18,7 @@ Prefer **V3** for search and profiles, **V2** for fleet counts, ELP checks and v
 | `GET` | `/company/docket/{mc}` | Same, looked up by docket |
 | `POST` | `/companies/batch` | `{"dot_numbers":[≤100],"fields":"..."}`; counts as **1** request |
 | `GET` | `/company/{dot}/crashes` | 24 months; `has_injuries`, `has_fatalities`; `perPage` ≤ 50 |
-| `GET` | `/company/{dot}/equipment` | Ordered by last inspected |
+| `GET` | `/company/{dot}/equipment` | Ordered by last inspected; `perPage` ≤ 50 |
 | `POST` | `/company/{dot}/associated-entities` | Async: 202 `processing`, then poll until `completed` |
 | `GET` | `/equipment-types`, `/risk-factor-types`, `/qualification-rules` | Catalogs |
 | `GET`/`POST` | `/qualifications` | List / create rulesets |

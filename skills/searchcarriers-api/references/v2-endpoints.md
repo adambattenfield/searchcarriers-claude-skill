@@ -27,7 +27,7 @@ The response is not wrapped in `data`.
 
 ### `GET /company/{dotNumber}/insurances`
 
-Paginated (`page`, `perPage`; `data` / `links` / `meta`). Rows have `prefix_docket_number`, `ins_type_code` (e.g. `BI&PD`), `ins_class_code` (e.g. `Primary`), `coverage_from`, `coverage_to` (thousands of dollars, e.g. `"01000"` = $1,000,000), `policy_number`, `effective_date`, `form_code`, `insurance_company`, `renewing_effective_date`, `cancellation_effective_date`. Live responses also carry `is_cancelled`, `is_cancellation_pending` and `is_renewing`.
+Paginated (`page`, `perPage` max 100, default 10; `data` / `links` / `meta`). Rows have `prefix_docket_number`, `ins_type_code` (e.g. `BI&PD`), `ins_class_code` (e.g. `Primary`), `coverage_from`, `coverage_to` (thousands of dollars, e.g. `"01000"` = $1,000,000), `policy_number`, `effective_date`, `form_code`, `insurance_company`, `renewing_effective_date`, `cancellation_effective_date`. Live responses also carry `is_cancelled`, `is_cancellation_pending` and `is_renewing`.
 
 ### `GET /company/{dotNumber}/common-authority-status`
 
